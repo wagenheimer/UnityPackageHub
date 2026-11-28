@@ -237,14 +237,14 @@ namespace Wagenheimer.PackageHub.Editor
             },
             new PackageItem
             {
-                PackageId = "com.wagenheimer.i2localization.migrator",
-                DisplayName = "I2 Localization Migrator",
-                Description = "One-time assistant: detects a legacy Assets/I2 install, backs it up outside the project assets, keeps the I2Languages asset and installs com.wagenheimer.i2localization. Install it only while the project still has the old I2 source.",
-                RepoUrl = "https://github.com/wagenheimer/UnityI2LocalizationMigrator",
-                GitUrl = "https://github.com/wagenheimer/UnityI2LocalizationMigrator.git",
-                DefaultBranch = "main",
-                Category = "Localization",
-                ReleaseDateString = "2026-10-26T20:10:00Z"
+                PackageId = "com.wagenheimer.tracking",
+                DisplayName = "Tracking Helper",
+                Description = "App Tracking Transparency (ATT) for iOS with a single owner: consent gate, native status probe, Info.plist build processor, project checker and a runtime debug overlay. Ad SDKs wait for the ATT answer before reading the advertising identifier.",
+                RepoUrl = "https://github.com/wagenheimer/UnityTracking",
+                GitUrl = "https://github.com/wagenheimer/UnityTracking.git",
+                DefaultBranch = "master",
+                Category = "Services",
+                ReleaseDateString = "2026-11-22T14:30:02Z"
             }
         };
     }

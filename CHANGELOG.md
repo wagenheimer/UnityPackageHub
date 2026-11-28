@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Tools ▸ Wagenheimer** is organized: Package Hub and Update Progress first, one submenu per package in alphabetical order, website/GitHub links, and *Check for Updates...* last, separated into groups
+- catalog: added **Tracking Helper** (`com.wagenheimer.tracking`); removed the archived **I2 Localization Migrator** (installing I2 Localization from the Hub already migrates a legacy `Assets/I2`)
+- README: ecosystem table, menu layout and the slot convention for new packages
+
+### Fixed
+- dashboard shortcuts pointing at renamed menus (Build Pipeline window, Cloud Save tester, Rewired Helper dashboard/setup); added shortcuts for I2 Localization, Tracking and the Rate Control migration assistant
+- *Package Updates Progress...* was registered twice (once on a method with a parameter, which Unity rejects)
+
 ## [1.5.2] - 2026-11-14
 
 ### Fixed

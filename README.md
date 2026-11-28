@@ -102,11 +102,39 @@ exists and can update the entry for you.
 
 | Entry point | Path |
 | :--- | :--- |
-| Main window | **Tools ▸ Wagenheimer ▸ Package Hub...** (`priority = 0`) |
+| Main window | **Tools ▸ Wagenheimer ▸ Package Hub...** (always the first item) |
+| Update progress | **Tools ▸ Wagenheimer ▸ Package Updates Progress...** |
 | Alternate | **Window ▸ Wagenheimer ▸ Package Hub** |
-| Immediate scan | **Tools ▸ Wagenheimer ▸ Check for Updates...** |
 | Website | **Tools ▸ Wagenheimer ▸ Visit wagenheimer.com ↗** |
 | Repositories | **Tools ▸ Wagenheimer ▸ GitHub Repositories ↗** |
+| Immediate scan | **Tools ▸ Wagenheimer ▸ Check for Updates...** (always the last item) |
+
+### Menu layout
+
+Every Wagenheimer package lives in one place, in this order (separators between the groups):
+
+```
+Tools ▸ Wagenheimer
+  Package Hub...
+  Package Updates Progress...
+  ──────────────
+  Build Pipeline ▸      Cloud Save ▸        IAP Helper ▸      Level Play Helper ▸
+  Localization ▸        Native Social ▸     Rate Control ▸    Rewired Helper ▸
+  Timeline Typewriter ▸ Tk2d Porter ▸       Tracking ▸        Unity Utils ▸
+  ──────────────
+  Visit wagenheimer.com ↗
+  GitHub Repositories ↗
+  ──────────────
+  Check for Updates...
+```
+
+Unity orders a submenu by the lowest `priority` of its items and draws a separator when two
+neighbours differ by 11 or more. Each package therefore keeps its lowest menu item on a fixed slot
+(Build Pipeline 20, Cloud Save 21, IAP Helper 22, Level Play Helper 23, Localization 24,
+Native Social 25, Rate Control 26, Rewired Helper 27, Timeline Typewriter 28, Tk2d Porter 29,
+Tracking 30, Unity Utils 31) and its other items above that. A new package takes the next free
+slot (32+, below 39) and keeps every item under `Tools/Wagenheimer/<Package>/`; never add a
+top-level `Wagenheimer/` menu.
 
 ---
 
@@ -143,8 +171,8 @@ dependencies, compile-time platform isolation via `#if`, and first-class editor 
 | 🎮 **Rewired Helper** | Input | Rewired setup checker, manager/event-system creation, remapping helpers and hotplug listeners. |
 | 🗂️ **Tk2d Porter** | Migration & Tools | Converts legacy 2D Toolkit sprites, fonts and animations to native Unity sprites, UI and prefabs. |
 | ✍️ **Timeline Typewriter** | Animation & UI | TextMeshPro typewriter tracks and clips for Unity Timeline with audio blips and callbacks. |
-| 🌐 **I2 Localization** | Localization | Private I2 Localization fork with Unity 6 fixes, a UI Toolkit term editor, Sheets import/export and AI translation. **Requires a licensed I2 seat.** |
-| 🔁 **I2 Localization Migrator** | Localization | One-time assistant that backs up a legacy `Assets/I2`, keeps the term asset and installs the package above. |
+| 🌐 **I2 Localization** | Localization | Private I2 Localization fork with Unity 6 fixes, a UI Toolkit term editor, Sheets import/export and AI translation. **Requires a licensed I2 seat.** Installing it from the Hub migrates a legacy `Assets/I2` automatically (backup, keeps `I2Languages`, removes the archived migrator package). |
+| 🛡️ **Tracking Helper** | Services | iOS App Tracking Transparency with a single owner: consent gate, Info.plist build processor, project checker and a runtime overlay. |
 
 > The catalog lives in `Editor/PackageCatalog.cs`, so adding a package is a single object literal —
 > the UI, filters and quick-launch bar pick it up automatically.

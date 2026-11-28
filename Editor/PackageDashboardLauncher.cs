@@ -66,7 +66,7 @@ namespace Wagenheimer.PackageHub.Editor
                 PrimaryDashboard = new ToolShortcut
                 {
                     Title = "Build Window",
-                    MenuItemPath = "Tools/Wagenheimer/Build Pipeline/Open Build Window",
+                    MenuItemPath = "Tools/Wagenheimer/Build Pipeline/Open Build Pipeline",
                     TypeName = "Wagenheimer.BuildPipeline.Editor.BuildPipelineWindow",
                     MethodName = "OpenBuildWindow",
                     Icon = "🔨",
@@ -96,7 +96,8 @@ namespace Wagenheimer.PackageHub.Editor
                 SecondaryTools = new List<ToolShortcut>
                 {
                     new ToolShortcut { Title = "Live QA & Tester", MenuItemPath = "Tools/Wagenheimer/Rate Control/Live QA & Testing...", Icon = "🧪" },
-                    new ToolShortcut { Title = "Setup Checklist", MenuItemPath = "Tools/Wagenheimer/Rate Control/Setup & Diagnostics...", Icon = "📋" }
+                    new ToolShortcut { Title = "Setup Checklist", MenuItemPath = "Tools/Wagenheimer/Rate Control/Setup & Diagnostics...", Icon = "📋" },
+                    new ToolShortcut { Title = "Legacy Migration", MenuItemPath = "Tools/Wagenheimer/Rate Control/Legacy Migration Assistant...", Icon = "🔄" }
                 }
             },
             ["com.wagenheimer.iaphelper"] = new PackageDashboardInfo
@@ -137,9 +138,7 @@ namespace Wagenheimer.PackageHub.Editor
                 SecondaryTools = new List<ToolShortcut>
                 {
                     new ToolShortcut { Title = "In-Game Debug", MenuItemPath = "Tools/Wagenheimer/Cloud Save/Add Cloud Save Debug Overlay to Scene", Icon = "🛠️" },
-                    new ToolShortcut { Title = "Setup & Verify", MenuItemPath = "Tools/Wagenheimer/Cloud Save/Setup && Verification...", Icon = "⚙️" },
-                    new ToolShortcut { Title = "Test Window", MenuItemPath = "Tools/Wagenheimer/Cloud Save/Cloud Tester (Legacy)...", Icon = "🧪" },
-                    new ToolShortcut { Title = "Audit Integration", MenuItemPath = "Tools/Wagenheimer/Cloud Save/Audit Integration", Icon = "🔍" }
+                    new ToolShortcut { Title = "Cloud Tester", MenuItemPath = "Tools/Wagenheimer/Cloud Save/Cloud Tester...", Icon = "🧪" }
                 }
             },
             ["com.wagenheimer.levelplayhelper"] = new PackageDashboardInfo
@@ -166,8 +165,8 @@ namespace Wagenheimer.PackageHub.Editor
                 Icon = "🎮",
                 PrimaryDashboard = new ToolShortcut
                 {
-                    Title = "Setup & Help",
-                    MenuItemPath = "Tools/Wagenheimer/Rewired Helper/Setup Checker & Help",
+                    Title = "Dashboard",
+                    MenuItemPath = "Tools/Wagenheimer/Rewired Helper/Dashboard...",
                     TypeName = "Wagenheimer.RewiredHelper.Editor.RewiredHelperSetupWindow",
                     MethodName = "ShowWindow",
                     Icon = "🎮",
@@ -175,8 +174,8 @@ namespace Wagenheimer.PackageHub.Editor
                 },
                 SecondaryTools = new List<ToolShortcut>
                 {
-                    new ToolShortcut { Title = "Create Manager", MenuItemPath = "Tools/Wagenheimer/Rewired Helper/Create Rewired Input Manager", Icon = "⚙️" },
-                    new ToolShortcut { Title = "Create Event System", MenuItemPath = "Tools/Wagenheimer/Rewired Helper/Create Rewired Event System", Icon = "🖱️" }
+                    new ToolShortcut { Title = "Verify Setup", MenuItemPath = "Tools/Wagenheimer/Rewired Helper/Verify Setup...", Icon = "🔍" },
+                    new ToolShortcut { Title = "Set Up Everything", MenuItemPath = "Tools/Wagenheimer/Rewired Helper/Setup/Set Up Everything (fix all)", Icon = "⚙️" }
                 }
             },
             ["com.wagenheimer.nativesocial"] = new PackageDashboardInfo
@@ -212,6 +211,43 @@ namespace Wagenheimer.PackageHub.Editor
                     MenuItemPath = "Tools/Wagenheimer/Tk2d Porter/Auto-detect Conversion (Selection)",
                     Icon = "🔄",
                     IsPrimary = true
+                }
+            },
+            ["com.wagenheimer.i2localization"] = new PackageDashboardInfo
+            {
+                PackageId = "com.wagenheimer.i2localization",
+                DisplayName = "I2 Localization",
+                PrimaryTitle = "Localization Toolkit",
+                Icon = "🌐",
+                PrimaryDashboard = new ToolShortcut
+                {
+                    Title = "Toolkit",
+                    MenuItemPath = "Tools/Wagenheimer/Localization/Toolkit…",
+                    Icon = "🌐",
+                    IsPrimary = true
+                },
+                SecondaryTools = new List<ToolShortcut>
+                {
+                    new ToolShortcut { Title = "AI Translation", MenuItemPath = "Tools/Wagenheimer/Localization/AI Translation…", Icon = "🤖" },
+                    new ToolShortcut { Title = "I2Languages", MenuItemPath = "Tools/Wagenheimer/Localization/Open I2Languages Asset", Icon = "📄" }
+                }
+            },
+            ["com.wagenheimer.tracking"] = new PackageDashboardInfo
+            {
+                PackageId = "com.wagenheimer.tracking",
+                DisplayName = "Tracking Helper",
+                PrimaryTitle = "Tracking Checker",
+                Icon = "🛡️",
+                PrimaryDashboard = new ToolShortcut
+                {
+                    Title = "Tracking Checker",
+                    MenuItemPath = "Tools/Wagenheimer/Tracking/Tracking Checker...",
+                    Icon = "🛡️",
+                    IsPrimary = true
+                },
+                SecondaryTools = new List<ToolShortcut>
+                {
+                    new ToolShortcut { Title = "Documentation", MenuItemPath = "Tools/Wagenheimer/Tracking/Documentation", Icon = "📖" }
                 }
             },
             ["com.wagenheimer.timelinetypewriter"] = new PackageDashboardInfo

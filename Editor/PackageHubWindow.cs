@@ -49,6 +49,11 @@ namespace Wagenheimer.PackageHub.Editor
         private Label _headerProgressPercent;
         private VisualElement _headerProgressFill;
 
+        // Tools ▸ Wagenheimer layout (Unity draws a separator when priorities jump by 11+):
+        //   0-1   Package Hub, Package Updates Progress
+        //   20-31 one submenu per package, alphabetical (each package's lowest item sits on its slot)
+        //   50-51 website / GitHub links
+        //   70    Check for Updates (last)
         [MenuItem("Tools/Wagenheimer/Package Hub...", priority = 0)]
         public static void ShowWindow() => OpenHub();
         public static PackageHubWindow Open() => OpenHub();
@@ -56,26 +61,26 @@ namespace Wagenheimer.PackageHub.Editor
         [MenuItem("Window/Wagenheimer/Package Hub", priority = 200)]
         public static void ShowWindowAlt() => ShowWindow();
 
-        [MenuItem("Tools/Wagenheimer/Check for Updates...", priority = 1)]
+        [MenuItem("Tools/Wagenheimer/Check for Updates...", priority = 70)]
         public static void CheckForUpdatesMenu()
         {
             var win = OpenHub();
             win.CheckAllUpdates();
         }
 
-        [MenuItem("Tools/Wagenheimer/Package Updates Progress...", priority = 2)]
+        [MenuItem("Tools/Wagenheimer/Package Updates Progress...", priority = 1)]
         public static void ShowUpdatesProgressMenu()
         {
             PackageUpdateProgressWindow.ShowWindow(true);
         }
 
-        [MenuItem("Tools/Wagenheimer/Visit wagenheimer.com ↗", priority = 300)]
+        [MenuItem("Tools/Wagenheimer/Visit wagenheimer.com ↗", priority = 50)]
         public static void OpenWebsiteMenu()
         {
             Application.OpenURL("https://wagenheimer.com");
         }
 
-        [MenuItem("Tools/Wagenheimer/GitHub Repositories ↗", priority = 301)]
+        [MenuItem("Tools/Wagenheimer/GitHub Repositories ↗", priority = 51)]
         public static void OpenGitHubMenu()
         {
             Application.OpenURL("https://github.com/wagenheimer");
