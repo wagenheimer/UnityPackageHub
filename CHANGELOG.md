@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- I2 Localization dashboard shortcuts: Secondary Term Cleanup and Google Web Service
+
 ### Changed
 - **Tools ▸ Wagenheimer** is organized: Package Hub and Update Progress first, one submenu per package in alphabetical order, website/GitHub links, and *Check for Updates...* last, separated into groups
 - catalog: added **Tracking Helper** (`com.wagenheimer.tracking`); removed the archived **I2 Localization Migrator** (installing I2 Localization from the Hub already migrates a legacy `Assets/I2`)

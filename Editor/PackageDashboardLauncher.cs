@@ -229,7 +229,9 @@ namespace Wagenheimer.PackageHub.Editor
                 SecondaryTools = new List<ToolShortcut>
                 {
                     new ToolShortcut { Title = "AI Translation", MenuItemPath = "Tools/Wagenheimer/Localization/AI Translation…", Icon = "🤖" },
-                    new ToolShortcut { Title = "I2Languages", MenuItemPath = "Tools/Wagenheimer/Localization/Open I2Languages Asset", Icon = "📄" }
+                    new ToolShortcut { Title = "I2Languages", MenuItemPath = "Tools/Wagenheimer/Localization/Open I2Languages Asset", Icon = "📄" },
+                    new ToolShortcut { Title = "Secondary Terms", MenuItemPath = "Tools/Wagenheimer/Localization/Secondary Term Cleanup…", Icon = "🧹" },
+                    new ToolShortcut { Title = "Google Web Service", MenuItemPath = "Tools/Wagenheimer/Localization/Google Web Service…", Icon = "☁️" }
                 }
             },
             ["com.wagenheimer.tracking"] = new PackageDashboardInfo
