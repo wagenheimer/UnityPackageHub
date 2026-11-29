@@ -569,7 +569,28 @@ namespace Wagenheimer.PackageHub.Editor
                 _logScrollView.Add(line);
             }
 
-            _logScrollView.ScrollTo(_logScrollView.contentContainer.Children().LastOrDefault());
+            ScrollLogsToEnd();
+        }
+
+        /// <summary>
+        /// ScrollView.ScrollTo throws while the view is not attached to a panel yet (e.g. during OnEnable),
+        /// so wait for the layout before scrolling.
+        /// </summary>
+        private void ScrollLogsToEnd()
+        {
+            var last = _logScrollView?.contentContainer.Children().LastOrDefault();
+            if (last == null) return;
+
+            if (_logScrollView.panel == null)
+            {
+                _logScrollView.RegisterCallbackOnce<GeometryChangedEvent>(_ => ScrollLogsToEnd());
+                return;
+            }
+
+            _logScrollView.schedule.Execute(() =>
+            {
+                if (_logScrollView.panel != null && last.parent != null) _logScrollView.ScrollTo(last);
+            });
         }
 
         private void RebuildFooter()

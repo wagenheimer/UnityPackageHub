@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Script conflict check** (*Tools ▸ Wagenheimer ▸ Check Script Conflicts...*): finds scripts left in `Assets` that also ship in an installed `com.wagenheimer.*` package — same GUID ("conflicts with ... immutable folder") or same type (CS0433 "exists in both") — and fixes them keeping the package version: moves script references to the package GUID, rewrites serialized enum values whose numbers changed in the package, deletes the copy (or cuts only the duplicated types), adds missing usings, with a backup in `Library/PackageHub/ConflictBackup`. It runs by itself after a Wagenheimer package is installed or updated, when compilation fails with a duplicate-type error, when Unity logs the GUID conflict, and once whenever the installed package set changes
 - I2 Localization dashboard shortcuts: Secondary Term Cleanup and Google Web Service
 
 ### Changed
@@ -16,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README: ecosystem table, menu layout and the slot convention for new packages
 
 ### Fixed
+- Package Updates Progress window no longer throws `NullReferenceException` in `ScrollView.ScrollTo` when it opens
 - dashboard shortcuts pointing at renamed menus (Build Pipeline window, Cloud Save tester, Rewired Helper dashboard/setup); added shortcuts for I2 Localization, Tracking and the Rate Control migration assistant
 - *Package Updates Progress...* was registered twice (once on a method with a parameter, which Unity rejects)
 
