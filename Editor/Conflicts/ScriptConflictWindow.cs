@@ -143,8 +143,40 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
             if (conflict.NamespacesToImport.Count > 0)
                 action += $" Adds using {string.Join(", ", conflict.NamespacesToImport)} where needed.";
 
+            if (conflict.PackageStatics.Count > 0)
+                action += " Rewrites \"T.instance.X\" to \"T.X\" where the package made X static.";
+            if (conflict.Kind == ConflictKind.GuidClash)
+                action += " Reimports the package script afterwards (Unity does not bring it back by itself).";
+
             card.Add(new Label(problem) { style = { whiteSpace = WhiteSpace.Normal, marginLeft = 20 } });
             card.Add(new Label(action) { style = { whiteSpace = WhiteSpace.Normal, marginLeft = 20, opacity = 0.75f } });
+
+            if (conflict.Owner != null)
+            {
+                var owner = conflict.Owner;
+                var box = new HelpBox($"{owner.package} migrates this script itself" +
+                                      (string.IsNullOrEmpty(owner.description) ? "" : ": " + owner.description) +
+                                      " The generic fix skips it.", HelpBoxMessageType.Info);
+                if (!string.IsNullOrEmpty(owner.menu))
+                    box.Add(new Button(() =>
+                    {
+                        if (!EditorApplication.ExecuteMenuItem(owner.menu))
+                            EditorUtility.DisplayDialog("Script conflicts", $"Menu not found: {owner.menu}\nUpdate {owner.package} or run its migration by hand.", "OK");
+                    }) { text = "Run migration" });
+                card.Add(box);
+            }
+            else if (conflict.MissingMembers.Count > 0)
+            {
+                card.Add(new HelpBox(
+                    $"Game code uses {string.Join(", ", conflict.MissingMembers)}, which the package version does not have. " +
+                    "Deleting this copy breaks the build: add those members to the package (or move them to a game class) first. " +
+                    "Not selected by default.", HelpBoxMessageType.Warning));
+            }
+
+            if (conflict.DroppedFields.Count > 0)
+                card.Add(new HelpBox(
+                    $"Fields only in this copy: {string.Join(", ", conflict.DroppedFields)}. Assets lose their saved values for them.",
+                    HelpBoxMessageType.None));
             return card;
         }
 
@@ -204,7 +236,23 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
             if (messages.Any(m => m.type == CompilerMessageType.Error &&
                                   (m.message.Contains("CS0433") || m.message.Contains("CS0101") || m.message.Contains("CS0436"))))
                 Schedule("Compilation failed with a duplicate type error.");
+
+            // A type that should come from a package is missing: maybe its script is still shadowed by a deleted
+            // Assets copy. This runs in the domain loaded before the error, so it works while the project is broken.
+            if (!sHealScheduled && messages.Any(m => m.type == CompilerMessageType.Error &&
+                                                     (m.message.Contains("CS0103") || m.message.Contains("CS0246"))))
+            {
+                sHealScheduled = true;
+                EditorApplication.delayCall += () =>
+                {
+                    sHealScheduled = false;
+                    if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                        ScriptConflictFixer.HealShadowedPackageScripts();
+                };
+            }
         }
+
+        static bool sHealScheduled;
 
         static void OnLog(string condition, string stackTrace, LogType type)
         {
@@ -217,6 +265,7 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
             var signature = string.Join("|", UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
                 .Where(p => p.name.StartsWith(ScriptConflictScanner.PackagePrefix))
                 .OrderBy(p => p.name).Select(p => p.name + "@" + (p.git?.hash ?? p.version)));
+            ScriptConflictFixer.HealShadowedPackageScripts();
             if (EditorPrefs.GetString(SignatureKey, null) == signature) return;
             EditorPrefs.SetString(SignatureKey, signature);
             Schedule("Checked because the installed Wagenheimer packages changed.");

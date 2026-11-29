@@ -39,7 +39,18 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
         public string Text;
         public List<TypeDecl> Types = new List<TypeDecl>();
         public string PackageName;   // set for package files
+        public string AssetPath;     // package files: "Packages/<name>/..." (what AssetDatabase understands)
         public string MainTypeName => System.IO.Path.GetFileNameWithoutExtension(Path);
+    }
+
+    /// <summary>A package that migrates some legacy types itself (package.json: "wagenheimer": { "migrations": [...] }).</summary>
+    [Serializable]
+    internal sealed class PackageMigration
+    {
+        public List<string> types = new List<string>();
+        public string menu = "";
+        public string description = "";
+        [NonSerialized] public string package;
     }
 
     internal sealed class EnumRemap
@@ -61,6 +72,17 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
         public List<string> NamespacesToImport = new List<string>();
         public string PackageName;
         public bool Selected = true;
+
+        /// <summary>Members of the project copy that game code uses and the package type does not have: deleting the copy breaks the build.</summary>
+        public List<string> MissingMembers = new List<string>();
+        /// <summary>Public fields only the project copy declares and nothing references: their serialized values are dropped.</summary>
+        public List<string> DroppedFields = new List<string>();
+        /// <summary>Static members of the package type (and its bases), to rewrite "T.instance.X" into "T.X" (CS0176).</summary>
+        public HashSet<string> PackageStatics = new HashSet<string>();
+        /// <summary>Set when a package migrates these types itself; the generic fix must not touch them.</summary>
+        public PackageMigration Owner;
+
+        public bool NeedsReview => MissingMembers.Count > 0 || Owner != null;
 
         /// <summary>Every top-level type of the project file also exists in the package.</summary>
         public bool FullyCovered => ProjectOnly.Count == 0;
@@ -108,12 +130,19 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
             report.PackageScripts = packageFiles.Count;
             var projectFiles = LoadProjectScripts();
             report.ProjectScripts = projectFiles.Count;
+            var migrations = LoadMigrations(packages);
 
             var byGuid = packageFiles.Where(f => f.Guid != null).GroupBy(f => f.Guid).ToDictionary(g => g.Key, g => g.First());
             var byType = new Dictionary<string, ScriptFile>();
+            // Every declaration of a package type (partial classes are split across files), by simple name.
+            var declarations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             foreach (var file in packageFiles)
                 foreach (var type in file.Types)
+                {
                     if (!byType.ContainsKey(type.FullName)) byType[type.FullName] = file;
+                    if (!declarations.TryGetValue(type.Name, out var texts)) declarations[type.Name] = texts = new List<string>();
+                    texts.Add(file.Text.Substring(type.Start, type.End - type.Start));
+                }
 
             foreach (var file in projectFiles)
             {
@@ -140,8 +169,171 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
             }
 
             BuildEnumRemaps(report, projectFiles, packageFiles, byType);
+
+            foreach (var conflict in report.Conflicts)
+            {
+                AnalyzeApi(conflict, declarations, projectFiles);
+                conflict.Owner = migrations.FirstOrDefault(m => conflict.Duplicated.Any(t => m.types.Contains(t.Name)));
+                // Anything that would break the build or that a package migrates itself waits for the user.
+                conflict.Selected = !conflict.NeedsReview;
+            }
             return report;
         }
+
+        // -- API compatibility -----------------------------------------------------
+
+        static readonly Regex MemberDecl = new Regex(
+            @"(?m)^[ \t]*(?:\[[^\]\r\n]*\][ \t]*)*(?<mods>(?:(?:public|internal|protected|private|static|readonly|virtual|override|new|const|abstract|sealed|extern|volatile|event)\s+)+)" +
+            @"(?<type>[\w\.\?]+(?:\s*<[^>;=(){}]*>)?(?:\[\s*,*\s*\])*\??)\s+(?<name>[A-Za-z_]\w*)\s*(?<tail>=>|[;={(])");
+
+        static readonly Regex BaseList = new Regex(@"\b(?:class|struct)\s+\w+(?:\s*<[^>]*>)?\s*:\s*(?<bases>[^{]+)\{");
+
+        internal sealed class Member
+        {
+            public string Name;
+            public bool IsStatic;
+            public bool IsField;
+            public bool IsVisible;   // public/internal/protected: other code can use it
+        }
+
+        /// <summary>Members declared directly in a type's text (top level of its body only).</summary>
+        internal static List<Member> MembersOf(string typeText)
+        {
+            var clean = StripCommentsAndStrings(typeText);
+            int open = clean.IndexOf('{');
+            var result = new List<Member>();
+            if (open < 0) return result;
+
+            foreach (Match m in MemberDecl.Matches(clean, open + 1))
+            {
+                // Depth 1 = directly inside the type body (not inside a method or a nested type).
+                int depth = 0;
+                for (int i = open; i < m.Index; i++)
+                {
+                    if (clean[i] == '{') depth++;
+                    else if (clean[i] == '}') depth--;
+                }
+                if (depth != 1) continue;
+
+                string mods = m.Groups["mods"].Value, tail = m.Groups["tail"].Value;
+                result.Add(new Member
+                {
+                    Name = m.Groups["name"].Value,
+                    IsStatic = Regex.IsMatch(mods, @"\b(static|const)\b"),
+                    IsField = tail == ";" || tail == "=",
+                    IsVisible = Regex.IsMatch(mods, @"\b(public|internal|protected)\b")
+                });
+            }
+            return result;
+        }
+
+        /// <summary>Members of a package type, its partial declarations and its package base classes.</summary>
+        internal static List<Member> PackageMembers(string typeName, Dictionary<string, List<string>> declarations)
+        {
+            var result = new List<Member>();
+            var seen = new HashSet<string>();
+            var pending = new Queue<string>();
+            pending.Enqueue(typeName);
+            while (pending.Count > 0 && seen.Count < 8)
+            {
+                var name = pending.Dequeue();
+                if (!seen.Add(name) || !declarations.TryGetValue(name, out var texts)) continue;
+                foreach (var text in texts)
+                {
+                    result.AddRange(MembersOf(text));
+                    var bases = BaseList.Match(StripCommentsAndStrings(text));
+                    if (!bases.Success) continue;
+                    foreach (var raw in bases.Groups["bases"].Value.Split(','))
+                    {
+                        var simple = Regex.Replace(raw, @"<.*", "").Trim();
+                        simple = simple.Substring(simple.LastIndexOf('.') + 1);
+                        if (simple.Length > 0) pending.Enqueue(simple);
+                    }
+                }
+            }
+            return result;
+        }
+
+        static void AnalyzeApi(ScriptConflict conflict, Dictionary<string, List<string>> declarations, List<ScriptFile> projectFiles)
+        {
+            var others = projectFiles.Where(f => f.Path != conflict.ProjectFile.Path).Select(f => StripCommentsAndStrings(f.Text)).ToList();
+
+            foreach (var type in conflict.Duplicated.Where(t => t.Kind == "class" || t.Kind == "struct"))
+            {
+                var package = PackageMembers(type.Name, declarations);
+                foreach (var member in package.Where(m => m.IsStatic)) conflict.PackageStatics.Add(member.Name);
+                var packageNames = new HashSet<string>(package.Select(m => m.Name));
+
+                var projectOnly = MembersOf(conflict.ProjectFile.Text.Substring(type.Start, type.End - type.Start))
+                    .Where(m => m.IsVisible && !packageNames.Contains(m.Name)).ToList();
+                if (projectOnly.Count == 0) continue;
+
+                var used = UsedMembers(type.Name, others);
+                foreach (var member in projectOnly)
+                {
+                    if (used.Contains(member.Name))
+                    {
+                        if (!conflict.MissingMembers.Contains(member.Name)) conflict.MissingMembers.Add(member.Name);
+                    }
+                    else if (member.IsField && !member.IsStatic && !conflict.DroppedFields.Contains(member.Name))
+                        conflict.DroppedFields.Add(member.Name);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Member names accessed through the type: "T.X", "T.instance.X" and "v.X" where v is a variable/field
+        /// declared as T in the game code (e.g. "public GameConfig Config;" → "Main.main.Config.CanViewLogs").
+        /// </summary>
+        internal static HashSet<string> UsedMembers(string typeName, IEnumerable<string> cleanSources)
+        {
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            var t = Regex.Escape(typeName);
+            var variable = new Regex(@"\b" + t + @"\s+([A-Za-z_]\w*)\s*[;=,)]");
+            var sources = cleanSources.ToList();
+
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var code in sources)
+                foreach (Match m in variable.Matches(code)) names.Add(m.Groups[1].Value);
+
+            var receivers = new List<string> { @"\b" + t + @"\s*\.\s*(?:instance|Instance)", @"\b" + t };
+            if (names.Count > 0) receivers.Add(@"\b(?:" + string.Join("|", names.Select(Regex.Escape)) + ")");
+            var access = new Regex(@"(?:" + string.Join("|", receivers) + @")\s*\.\s*([A-Za-z_]\w*)");
+
+            foreach (var code in sources)
+                foreach (Match m in access.Matches(code)) used.Add(m.Groups[1].Value);
+            return used;
+        }
+
+        static List<PackageMigration> LoadMigrations(List<(string name, string path)> packages)
+        {
+            var result = new List<PackageMigration>();
+            foreach (var package in packages)
+            {
+                try
+                {
+                    var manifest = Path.Combine(package.path, "package.json");
+                    if (!File.Exists(manifest)) continue;
+                    var json = File.ReadAllText(manifest);
+                    if (!json.Contains("\"migrations\"")) continue;
+                    var parsed = UnityEngine.JsonUtility.FromJson<MigrationManifest>(json);
+                    foreach (var migration in parsed?.wagenheimer?.migrations ?? new List<PackageMigration>())
+                    {
+                        if (migration?.types == null || migration.types.Count == 0) continue;
+                        migration.package = package.name;
+                        result.Add(migration);
+                    }
+                }
+                catch
+                {
+                    // A malformed manifest only means that package declares no migration.
+                }
+            }
+            return result;
+        }
+
+        [Serializable] sealed class MigrationManifest { public MigrationBlock wagenheimer; }
+        [Serializable] sealed class MigrationBlock { public List<PackageMigration> migrations = new List<PackageMigration>(); }
 
         static void Classify(ScriptConflict conflict, Dictionary<string, ScriptFile> byType)
         {
@@ -245,6 +437,7 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
                     var file = Load(path, path.Replace('\\', '/'));
                     if (file == null) continue;
                     file.PackageName = package.name;
+                    file.AssetPath = "Packages/" + package.name + rel;
                     list.Add(file);
                 }
             }

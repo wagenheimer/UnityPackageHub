@@ -24,14 +24,16 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
 {
     internal sealed class ConflictFixResult
     {
-        public int Deleted, Trimmed, AssetsChanged, EnumValuesChanged, UsingsAdded;
+        public int Deleted, Trimmed, AssetsChanged, EnumValuesChanged, UsingsAdded, StaticAccessesFixed, Reimported;
         public readonly List<string> Notes = new List<string>();
         public string BackupFolder;
 
         public string Summary =>
             $"{Deleted} script(s) removed, {Trimmed} trimmed, {AssetsChanged} asset(s) updated" +
             (EnumValuesChanged > 0 ? $", {EnumValuesChanged} enum value(s) remapped" : "") +
-            (UsingsAdded > 0 ? $", {UsingsAdded} using(s) added" : "") + ".";
+            (UsingsAdded > 0 ? $", {UsingsAdded} using(s) added" : "") +
+            (StaticAccessesFixed > 0 ? $", {StaticAccessesFixed} static access(es) fixed" : "") +
+            (Reimported > 0 ? $", {Reimported} package script(s) reimported" : "") + ".";
     }
 
     internal static class ScriptConflictFixer
@@ -43,8 +45,12 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
 
         public static ConflictFixResult Fix(ConflictReport report)
         {
-            var selected = report.Conflicts.Where(c => c.Selected).ToList();
             var result = new ConflictFixResult();
+            // A package that migrates these types itself (e.g. the Build Pipeline GameConfig wizard) keeps them:
+            // deleting the copy here would drop the game's extra fields and break the code that uses them.
+            foreach (var owned in report.Conflicts.Where(c => c.Selected && c.Owner != null))
+                result.Notes.Add($"{owned.ProjectFile.Path}: skipped, {owned.Owner.package} migrates it ({owned.Owner.menu}).");
+            var selected = report.Conflicts.Where(c => c.Selected && c.Owner == null).ToList();
             if (selected.Count == 0) return result;
 
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
@@ -97,6 +103,7 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
                 }
 
                 AddMissingUsings(selected, Backup, result);
+                FixStaticAccess(selected, Backup, result);
             }
             finally
             {
@@ -104,6 +111,16 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
             }
 
             AssetDatabase.Refresh(ImportAssetOptions.ForceUpdate);
+
+            // Unity drops a package script whose GUID clashed with a file in Assets and does not bring it back
+            // by itself once that file is gone: the type stays missing (CS0103) until the script is reimported.
+            foreach (var clash in selected.Where(c => c.Kind == ConflictKind.GuidClash && c.FullyCovered && !string.IsNullOrEmpty(c.PackageFile?.AssetPath)))
+            {
+                AssetDatabase.ImportAsset(clash.PackageFile.AssetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                result.Reimported++;
+            }
+            if (result.Reimported > 0)
+                UnityEditor.Compilation.CompilationPipeline.RequestScriptCompilation();
             Debug.Log($"[PackageHub] Script conflicts fixed: {result.Summary} Backup: {result.BackupFolder}" +
                       (result.Notes.Count > 0 ? "\n" + string.Join("\n", result.Notes) : ""));
             return result;
@@ -219,6 +236,82 @@ namespace Wagenheimer.PackageHub.Editor.Conflicts
                 File.WriteAllText(path, string.Concat(add.Select(ns => $"using {ns};\n")) + text, new UTF8Encoding(false));
                 result.UsingsAdded += add.Count;
             }
+        }
+
+        /// <summary>
+        /// "T.instance.X" → "T.X" where X is static in the package type: the legacy copy had it as an instance
+        /// member, the package made it static, and C# rejects static access through an instance (CS0176).
+        /// </summary>
+        static void FixStaticAccess(List<ScriptConflict> selected, Action<string> backup, ConflictFixResult result)
+        {
+            var rules = new List<(Regex pattern, string replacement)>();
+            foreach (var conflict in selected.Where(c => c.PackageStatics.Count > 0))
+                foreach (var type in conflict.Duplicated.Where(t => t.Kind == "class" || t.Kind == "struct"))
+                {
+                    var statics = string.Join("|", conflict.PackageStatics.Where(s => s != "instance" && s != "Instance").Select(Regex.Escape));
+                    if (statics.Length == 0) continue;
+                    var t = Regex.Escape(type.Name);
+                    rules.Add((new Regex(@"\b" + t + @"\s*\.\s*(?:instance|Instance)\s*\.\s*(" + statics + @")\b"), type.Name + ".$1"));
+                }
+            if (rules.Count == 0) return;
+
+            var removed = new HashSet<string>(selected.Where(c => c.FullyCovered).Select(c => c.ProjectFile.Path), StringComparer.OrdinalIgnoreCase);
+            foreach (var path in Directory.EnumerateFiles("Assets", "*.cs", SearchOption.AllDirectories))
+            {
+                if (removed.Contains(path.Replace('\\', '/')) || !File.Exists(path)) continue;
+                var text = File.ReadAllText(path);
+                var updated = text;
+                int count = 0;
+                foreach (var (pattern, replacement) in rules)
+                    updated = pattern.Replace(updated, m => { count++; return pattern.Replace(m.Value, replacement); });
+                if (count == 0) continue;
+                backup(path);
+                File.WriteAllText(path, updated, new UTF8Encoding(false));
+                result.StaticAccessesFixed += count;
+            }
+        }
+
+        /// <summary>
+        /// Package scripts whose GUID still points to a file that no longer exists (the Assets copy that shadowed
+        /// them was deleted, by this fixer or by hand). Unity keeps the stale mapping and never compiles the
+        /// package script, so its type stays missing. Reimporting it restores the mapping. Returns how many.
+        /// </summary>
+        public static int HealShadowedPackageScripts()
+        {
+            int healed = 0;
+            foreach (var package in ScriptConflictScanner.InstalledPackages())
+            {
+                if (!Directory.Exists(package.path)) continue;
+                foreach (var meta in Directory.EnumerateFiles(package.path, "*.cs.meta", SearchOption.AllDirectories))
+                {
+                    string guid;
+                    try
+                    {
+                        var m = Regex.Match(File.ReadAllText(meta), @"^guid:\s*([0-9a-f]{32})", RegexOptions.Multiline);
+                        if (!m.Success) continue;
+                        guid = m.Groups[1].Value;
+                    }
+                    catch { continue; }
+
+                    var script = meta.Substring(0, meta.Length - ".meta".Length);
+                    var rel = script.Substring(package.path.Length).Replace('\\', '/');
+                    // Unity never imports "Foo~" or ".hidden" folders: those scripts have no mapping on purpose.
+                    if (rel.Split('/').Any(seg => seg.EndsWith("~", StringComparison.Ordinal) || seg.StartsWith(".", StringComparison.Ordinal))) continue;
+                    if (!File.Exists(script)) continue;
+                    var assetPath = "Packages/" + package.name + rel;
+                    var mapped = AssetDatabase.GUIDToAssetPath(guid);
+                    if (string.Equals(mapped, assetPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrEmpty(mapped) && File.Exists(mapped)) continue;   // live clash: the scanner reports it
+
+                    AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                    Debug.Log($"[PackageHub] Reimported {assetPath}: its GUID still pointed to '{(string.IsNullOrEmpty(mapped) ? "nothing" : mapped)}'.");
+                    healed++;
+                }
+            }
+
+            if (healed > 0)
+                UnityEditor.Compilation.CompilationPipeline.RequestScriptCompilation();
+            return healed;
         }
 
         public static void RevealBackups()
