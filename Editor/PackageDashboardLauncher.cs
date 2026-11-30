@@ -223,15 +223,17 @@ namespace Wagenheimer.PackageHub.Editor
                 {
                     Title = "Toolkit",
                     MenuItemPath = "Tools/Wagenheimer/Localization/Toolkit…",
+                    TypeName = "GreenSauceGames.EditorTools.Localization.LocalizationToolkitWindow",
+                    MethodName = "Open",
                     Icon = "🌐",
                     IsPrimary = true
                 },
                 SecondaryTools = new List<ToolShortcut>
                 {
-                    new ToolShortcut { Title = "AI Translation", MenuItemPath = "Tools/Wagenheimer/Localization/AI Translation…", Icon = "🤖" },
+                    new ToolShortcut { Title = "AI Translation", MenuItemPath = "Tools/Wagenheimer/Localization/AI Translation…", TypeName = "GreenSauceGames.EditorTools.Localization.LocalizationAiWindow", MethodName = "OpenStandalone", Icon = "🤖" },
                     new ToolShortcut { Title = "I2Languages", MenuItemPath = "Tools/Wagenheimer/Localization/Open I2Languages Asset", Icon = "📄" },
-                    new ToolShortcut { Title = "Secondary Terms", MenuItemPath = "Tools/Wagenheimer/Localization/Secondary Term Cleanup…", Icon = "🧹" },
-                    new ToolShortcut { Title = "Google Web Service", MenuItemPath = "Tools/Wagenheimer/Localization/Google Web Service…", Icon = "☁️" }
+                    new ToolShortcut { Title = "Secondary Terms", MenuItemPath = "Tools/Wagenheimer/Localization/Secondary Term Cleanup…", TypeName = "GreenSauceGames.EditorTools.Localization.SecondaryTermCleanupWindow", MethodName = "Open", Icon = "🧹" },
+                    new ToolShortcut { Title = "Google Web Service", MenuItemPath = "Tools/Wagenheimer/Localization/Google Web Service…", TypeName = "GreenSauceGames.EditorTools.Localization.GoogleWebServiceWindow", MethodName = "Open", Icon = "☁️" }
                 }
             },
             ["com.wagenheimer.tracking"] = new PackageDashboardInfo
@@ -310,7 +312,8 @@ namespace Wagenheimer.PackageHub.Editor
                     if (type != null)
                     {
                         var methodName = string.IsNullOrEmpty(shortcut.MethodName) ? "ShowWindow" : shortcut.MethodName;
-                        var method = type.GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                        // Parameterless overload only: windows like GoogleWebServiceWindow also have Open(string).
+                        var method = type.GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, Type.EmptyTypes, null);
                         if (method != null)
                         {
                             method.Invoke(null, null);
@@ -340,6 +343,15 @@ namespace Wagenheimer.PackageHub.Editor
             if (!string.IsNullOrEmpty(shortcut.MenuItemPath))
             {
                 if (EditorApplication.ExecuteMenuItem(shortcut.MenuItemPath))
+                {
+                    return true;
+                }
+
+                // Packages spell the ellipsis either as "…" or "...": try the other form before giving up.
+                var alternate = shortcut.MenuItemPath.Contains("…")
+                    ? shortcut.MenuItemPath.Replace("…", "...")
+                    : shortcut.MenuItemPath.EndsWith("...") ? shortcut.MenuItemPath.Substring(0, shortcut.MenuItemPath.Length - 3) + "…" : null;
+                if (alternate != null && EditorApplication.ExecuteMenuItem(alternate))
                 {
                     return true;
                 }
