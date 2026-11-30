@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-11-30
+
+### Added
+- automatic versioned releases on every push to main
+- make the script conflict fix API-safe
+- detect and fix script conflicts with installed Wagenheimer packages
+- I2 Localization shortcuts for Secondary Term Cleanup and Google Web Service
+- organize Tools/Wagenheimer menu and refresh catalog
+
+### Fixed
+- open Localization Toolkit windows by type instead of a missing menu path
+
 ## [Unreleased]
 
 ### Added

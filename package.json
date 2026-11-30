@@ -1,6 +1,6 @@
 {
   "name": "com.wagenheimer.packagehub",
-  "version": "1.5.2",
+  "version": "2.0.0",
   "displayName": "Wagenheimer Package Hub",
   "description": "Unified package manager, update checker, dashboard center, and ecosystem catalog for Wagenheimer Unity packages. Built with Unity UI Toolkit, featuring automatic dashboard launching and deep ecosystem integration.",
   "unity": "2021.3",
@@ -18,4 +18,3 @@
   ],
   "category": "Tools"
 }
-
