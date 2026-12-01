@@ -301,6 +301,38 @@ Stored in `EditorPrefs` and editable from **Settings & Maintenance**:
 
 ---
 
+## Scan scope (shared by every checker)
+
+Every Wagenheimer checker that reads **your** code or content (legacy input in scripts, IAP buttons in
+prefabs, singletons that destroy their host…) asks one shared question: *is this file ours?* The answer lives
+in **Project Settings → Wagenheimer → Scan Scope** and is saved to `ProjectSettings/WagenheimerScanScope.json`,
+so commit it with the project.
+
+| Setting | Default | Effect |
+| :--- | :--- | :--- |
+| Owned folders | `Assets/_Game` when it exists, otherwise `Assets` | Owned checks only report files inside these folders |
+| Excluded folders | none with `_Game`; `Plugins`, `ThirdParty`, `Samples`, `TextMesh Pro`… with `Assets` | Skipped even inside an owned folder |
+
+Checks come in two kinds (`ScanScopeKind`):
+
+- **Owned**: scans your scripts, prefabs and scenes, and honours the scope. Its warnings offer
+  **Ignore this folder**, which appends the folder to the excluded list.
+- **Project-wide**: build settings, player settings, scenes in build, package versions. Ignores the scope,
+  because those settings belong to the whole project.
+
+```csharp
+using Wagenheimer.PackageHub.Editor;
+
+foreach (string script in ProjectScanScope.FindOwnedScripts()) { /* read and check it */ }
+bool mine = ProjectScanScope.IsOwned("Assets/_Game/Scripts/Main.cs");
+ProjectScanScope.ExcludeFolder("Assets/_Game/Vendor");
+```
+
+Packages reach it through reflection, so a project with an older Package Hub keeps compiling and simply
+scans the whole `Assets` folder.
+
+---
+
 ## Project layout
 
 ```text
