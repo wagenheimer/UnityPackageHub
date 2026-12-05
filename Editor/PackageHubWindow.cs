@@ -25,9 +25,19 @@ namespace Wagenheimer.PackageHub.Editor
         private const float DefaultWindowWidth = 920f;
         private const float DefaultWindowHeight = 660f;
 
-        private Tab _currentTab = Tab.Installed;
-        private string _searchFilter = "";
-        private string _selectedCategory = "All";
+        // Serialized so the tab and filters survive domain reloads (e.g. right after installing a package).
+        [SerializeField] private Tab _currentTab = Tab.Installed;
+        [SerializeField] private string _searchFilter = "";
+        [SerializeField] private string _selectedCategory = "All";
+        [SerializeField] private bool _onlyUpdates;
+        [SerializeField] private bool _installedSectionExpanded;
+
+        private ScrollView _listScroll;
+        private bool _listIsInstalledTab;
+        private TextField _searchField;
+        private Label _searchPlaceholder;
+        private Button _searchClearButton;
+        private Label _resultCountLabel;
         private List<PackageItem> _allPackages = new List<PackageItem>();
         private bool _isCheckingAll = false;
         private string _targetPackageFocus = null;
@@ -379,6 +389,14 @@ namespace Wagenheimer.PackageHub.Editor
 
             rootVisualElement.Add(root);
 
+            // Ctrl+F / Cmd+F jumps to the search box on the package tabs.
+            rootVisualElement.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode != KeyCode.F || !(evt.ctrlKey || evt.commandKey)) return;
+                FocusSearchField();
+                evt.StopPropagation();
+            }, TrickleDown.TrickleDown);
+
             RenderActiveTab();
         }
 
@@ -544,28 +562,72 @@ namespace Wagenheimer.PackageHub.Editor
             row.style.height = 58;
             row.style.marginBottom = 12;
 
-            // Installed card
-            row.Add(PackageHubUIStyle.CreateMetricCard("Installed in Project", $"{installedCount} / {totalCount}", out var instVal));
+            // Installed card -> Installed tab, unfiltered
+            var instCard = PackageHubUIStyle.CreateMetricCard("Installed in Project", $"{installedCount} / {totalCount}", out var instVal);
             instVal.style.color = new StyleColor(PackageHubUIStyle.ColAccent);
+            MakeMetricClickable(instCard, "Show installed packages", () => ShowFiltered(Tab.Installed, false));
+            row.Add(instCard);
 
             // Up to Date card
-            row.Add(PackageHubUIStyle.CreateMetricCard("Up to Date", upToDateCount.ToString(), out var upVal));
+            var upCard = PackageHubUIStyle.CreateMetricCard("Up to Date", upToDateCount.ToString(), out var upVal);
             upVal.style.color = new StyleColor(PackageHubUIStyle.ColGreen);
+            MakeMetricClickable(upCard, "Show installed packages", () => ShowFiltered(Tab.Installed, false));
+            row.Add(upCard);
 
-            // Updates Available card
-            row.Add(PackageHubUIStyle.CreateMetricCard("Updates Available", updateCount.ToString(), out var upAvailVal));
+            // Updates Available card -> Installed tab filtered to outdated packages
+            var updCard = PackageHubUIStyle.CreateMetricCard("Updates Available", updateCount.ToString(), out var upAvailVal);
             if (updateCount > 0)
                 upAvailVal.style.color = new StyleColor(PackageHubUIStyle.ColAmber);
             else
                 upAvailVal.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
+            if (updateCount > 0)
+                MakeMetricClickable(updCard, "Show only packages with updates", () => ShowFiltered(Tab.Installed, true));
+            row.Add(updCard);
+
+            // Not installed -> catalog
+            var notInstalled = totalCount - installedCount;
+            var availCard = PackageHubUIStyle.CreateMetricCard("Available to Install", notInstalled.ToString(), out var availVal);
+            availVal.style.color = new StyleColor(notInstalled > 0 ? new Color(0.65f, 0.55f, 0.98f) : PackageHubUIStyle.ColTextMuted);
+            MakeMetricClickable(availCard, "Explore packages not installed yet", () => ShowFiltered(Tab.ExploreCatalog, false));
+            row.Add(availCard);
 
             // Dashboards Ready card
             var dashCard = PackageHubUIStyle.CreateMetricCard("Dashboards Ready", $"{dashboards.Count} Active", out var dashVal);
             dashCard.style.marginRight = 0;
             dashVal.style.color = new StyleColor(new Color(0.65f, 0.55f, 0.98f));
+            MakeMetricClickable(dashCard, "Show the quick launch dashboards", () => ShowFiltered(Tab.Installed, false));
             row.Add(dashCard);
 
             _metricsContainer.Add(row);
+        }
+
+        private static void MakeMetricClickable(VisualElement card, string tooltip, Action onClick)
+        {
+            card.AddToClassList("hub-metric-card--clickable");
+            card.tooltip = tooltip;
+            card.RegisterCallback<ClickEvent>(_ => onClick());
+
+            // Inline styles beat USS :hover, so the hover highlight is applied from code.
+            card.RegisterCallback<PointerEnterEvent>(_ => SetMetricHighlight(card, true));
+            card.RegisterCallback<PointerLeaveEvent>(_ => SetMetricHighlight(card, false));
+        }
+
+        private static void SetMetricHighlight(VisualElement card, bool on)
+        {
+            var border = new StyleColor(on ? PackageHubUIStyle.ColAccent : PackageHubUIStyle.ColCardBorder);
+            card.style.borderTopColor = border;
+            card.style.borderBottomColor = border;
+            card.style.borderLeftColor = border;
+            card.style.borderRightColor = border;
+            card.style.backgroundColor = new StyleColor(on ? new Color(0.14f, 0.16f, 0.22f) : PackageHubUIStyle.ColCardBg);
+        }
+
+        private void ShowFiltered(Tab tab, bool onlyUpdates)
+        {
+            ClearFilters();
+            _onlyUpdates = onlyUpdates;
+            _targetPackageFocus = null;
+            SwitchTab(tab);
         }
 
         private void RenderActiveTab()
@@ -616,197 +678,483 @@ namespace Wagenheimer.PackageHub.Editor
             }
         }
 
-        #region Tab 0: Installed Packages View
+        #region Package List Views (Installed / Explore Catalog)
 
-        private VisualElement BuildInstalledView()
+        private const string AllCategories = "All";
+
+        private VisualElement BuildInstalledView() => BuildPackageListView(isInstalledTab: true);
+
+        private VisualElement BuildCatalogView() => BuildPackageListView(isInstalledTab: false);
+
+        /// <summary>
+        /// Search bar on top, list below. Typing only repopulates the list (<see cref="PopulatePackageList"/>),
+        /// so the search field keeps its focus; chip clicks rebuild the whole tab.
+        /// </summary>
+        private VisualElement BuildPackageListView(bool isInstalledTab)
         {
             var container = new VisualElement();
             container.style.flexGrow = 1;
 
-            // 1. Quick Launch Dashboards Bar
-            var dashboards = PackageDashboardLauncher.GetInstalledDashboards(_allPackages);
-            if (dashboards.Count > 0)
+            _listIsInstalledTab = isInstalledTab;
+            var basePackages = GetTabBasePackages(isInstalledTab);
+
+            // A category picked on the other tab may have no packages here: fall back to All.
+            if (_selectedCategory != AllCategories &&
+                !basePackages.Any(p => string.Equals(p.Category, _selectedCategory, StringComparison.OrdinalIgnoreCase)))
             {
-                var quickBar = new VisualElement();
-                quickBar.AddToClassList("hub-quickbar");
-                quickBar.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColCardBg);
-                quickBar.style.borderTopWidth = 1;
-                quickBar.style.borderBottomWidth = 1;
-                quickBar.style.borderLeftWidth = 1;
-                quickBar.style.borderRightWidth = 1;
-                quickBar.style.borderTopColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
-                quickBar.style.borderBottomColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
-                quickBar.style.borderLeftColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
-                quickBar.style.borderRightColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
-                quickBar.style.SetRadius(8);
-                quickBar.style.paddingTop = 10;
-                quickBar.style.paddingBottom = 10;
-                quickBar.style.paddingLeft = 14;
-                quickBar.style.paddingRight = 14;
-                quickBar.style.marginBottom = 12;
-
-                var qHeader = new VisualElement();
-                qHeader.AddToClassList("hub-quickbar-header");
-                qHeader.style.flexDirection = FlexDirection.Row;
-                qHeader.style.alignItems = Align.Center;
-                qHeader.style.justifyContent = Justify.SpaceBetween;
-                qHeader.style.marginBottom = 8;
-
-                var qTitle = PackageHubUIStyle.CreateIconLabel("⚡ QUICK LAUNCH DASHBOARDS — INSTANT 1-CLICK ACCESS", "hub-quickbar-title");
-                qTitle.style.fontSize = 11;
-                qTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
-                qTitle.style.color = new StyleColor(PackageHubUIStyle.ColAccent);
-                qHeader.Add(qTitle);
-
-                var qCountBadge = PackageHubUIStyle.CreateBadge($"{dashboards.Count} Ready", "hub-badge-info");
-                qHeader.Add(qCountBadge);
-                quickBar.Add(qHeader);
-
-                var chipRow = new VisualElement();
-                chipRow.AddToClassList("hub-quickbar-chips");
-                chipRow.style.flexDirection = FlexDirection.Row;
-                chipRow.style.flexWrap = Wrap.Wrap;
-                chipRow.style.alignItems = Align.Center;
-
-                foreach (var dash in dashboards)
-                {
-                    var chip = new Button(() =>
-                    {
-                        PackageDashboardLauncher.Launch(dash.PrimaryDashboard);
-                    });
-                    chip.AddToClassList("hub-chip-btn");
-                    PackageHubUIStyle.ApplyIconText(chip, $"{dash.Icon} {dash.DisplayName}");
-                    chip.style.backgroundColor = new StyleColor(new Color(0.14f, 0.16f, 0.22f));
-                    chip.style.borderTopWidth = 1;
-                    chip.style.borderBottomWidth = 1;
-                    chip.style.borderLeftWidth = 1;
-                    chip.style.borderRightWidth = 1;
-                    chip.style.borderTopColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.borderBottomColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.borderLeftColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.borderRightColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.SetRadius(6);
-                    chip.style.paddingTop = 6;
-                    chip.style.paddingBottom = 6;
-                    chip.style.paddingLeft = 12;
-                    chip.style.paddingRight = 12;
-                    chip.style.marginRight = 8;
-                    chip.style.marginBottom = 6;
-                    chip.style.fontSize = 11;
-                    chip.style.unityFontStyleAndWeight = FontStyle.Bold;
-                    chip.style.color = new StyleColor(PackageHubUIStyle.ColTextWhite);
-                    chip.tooltip = $"Open {dash.PrimaryTitle} ({dash.PrimaryDashboard.MenuItemPath})";
-                    chipRow.Add(chip);
-                }
-
-                quickBar.Add(chipRow);
-                container.Add(quickBar);
+                _selectedCategory = AllCategories;
             }
+            if (!basePackages.Any(p => p.HasUpdate)) _onlyUpdates = false;
 
-            // 2. Search & Filter Bar
-            container.Add(BuildSearchFilterBar(isInstalledTab: true));
+            container.Add(BuildSearchFilterBar(isInstalledTab, basePackages));
 
-            // 3. Scrollable List of Packages
-            var scroll = new ScrollView();
-            scroll.style.flexGrow = 1;
+            _listScroll = new ScrollView(ScrollViewMode.Vertical);
+            _listScroll.AddToClassList("hub-package-list");
+            _listScroll.style.flexGrow = 1;
+            container.Add(_listScroll);
 
-            var installed = _allPackages.Where(p => p.IsInstalled).ToList();
-
-            if (!string.IsNullOrEmpty(_searchFilter))
-            {
-                installed = installed.Where(p =>
-                    p.DisplayName.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    p.PackageId.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    p.Description.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) >= 0
-                ).ToList();
-            }
-
-            if (_selectedCategory != "All")
-            {
-                installed = installed.Where(p => string.Equals(p.Category, _selectedCategory, StringComparison.OrdinalIgnoreCase)).ToList();
-            }
-
-            if (installed.Count == 0)
-            {
-                var emptyCard = new VisualElement();
-                emptyCard.AddToClassList("hub-card");
-                emptyCard.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColCardBg);
-                emptyCard.style.SetRadius(8);
-                emptyCard.style.paddingTop = 20;
-                emptyCard.style.paddingBottom = 20;
-                emptyCard.style.alignItems = Align.Center;
-
-                var emptyLbl = new Label("No installed Wagenheimer packages match your search filter.");
-                emptyLbl.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
-                emptyCard.Add(emptyLbl);
-                scroll.Add(emptyCard);
-            }
-            else
-            {
-                var ordered = installed.OrderByDescending(p => p.HasUpdate).ThenBy(p => p.DisplayName);
-                foreach (var item in ordered)
-                {
-                    scroll.Add(BuildPackageCard(item, isInstalledTab: true));
-                }
-            }
-
-            container.Add(scroll);
+            PopulatePackageList();
             return container;
         }
 
-        #endregion
+        private List<PackageItem> GetTabBasePackages(bool isInstalledTab) =>
+            isInstalledTab ? _allPackages.Where(p => p.IsInstalled).ToList() : _allPackages.ToList();
 
-        #region Tab 1: Explore Catalog View
+        private bool IsSearchActive => !string.IsNullOrWhiteSpace(_searchFilter);
 
-        private VisualElement BuildCatalogView()
+        private bool IsFilterActive =>
+            IsSearchActive || _selectedCategory != AllCategories || (_listIsInstalledTab && _onlyUpdates);
+
+        /// <summary>Every whitespace-separated word must appear in the name, id, description, category or dashboard title.</summary>
+        private bool MatchesSearch(PackageItem p)
         {
-            var container = new VisualElement();
-            container.style.flexGrow = 1;
+            if (!IsSearchActive) return true;
 
-            // Search & Filter Bar
-            container.Add(BuildSearchFilterBar(isInstalledTab: false));
+            var haystack = $"{p.DisplayName} {p.PackageId} {p.Description} {p.Category}";
+            var dash = PackageDashboardLauncher.GetDashboardInfo(p.PackageId);
+            if (dash != null) haystack += " " + dash.PrimaryTitle;
 
-            var scroll = new ScrollView();
-            scroll.style.flexGrow = 1;
+            var tokens = _searchFilter.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            return tokens.All(t => haystack.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
 
-            var list = _allPackages.AsEnumerable();
+        private bool MatchesCategory(PackageItem p) =>
+            _selectedCategory == AllCategories ||
+            string.Equals(p.Category, _selectedCategory, StringComparison.OrdinalIgnoreCase);
 
-            if (!string.IsNullOrEmpty(_searchFilter))
+        private List<PackageItem> GetFilteredPackages(bool isInstalledTab)
+        {
+            var list = GetTabBasePackages(isInstalledTab).Where(MatchesSearch).Where(MatchesCategory);
+            if (isInstalledTab && _onlyUpdates) list = list.Where(p => p.HasUpdate);
+            return list.ToList();
+        }
+
+        private void ClearFilters()
+        {
+            _searchFilter = "";
+            _selectedCategory = AllCategories;
+            _onlyUpdates = false;
+        }
+
+        private void PopulatePackageList()
+        {
+            if (_listScroll == null) return;
+            _listScroll.Clear();
+
+            var total = GetTabBasePackages(_listIsInstalledTab).Count;
+            var filtered = GetFilteredPackages(_listIsInstalledTab);
+            UpdateSearchChrome(filtered.Count, total);
+
+            if (_listIsInstalledTab) PopulateInstalledList(filtered);
+            else PopulateCatalogList(filtered);
+
+            ScrollToFocusedPackage();
+        }
+
+        private void PopulateInstalledList(List<PackageItem> filtered)
+        {
+            // Quick launch is not filtered, so it only shows on the unfiltered list (and scrolls away with it).
+            if (!IsFilterActive)
             {
-                list = list.Where(p =>
-                    p.DisplayName.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    p.PackageId.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    p.Description.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    p.Category.IndexOf(_searchFilter, StringComparison.OrdinalIgnoreCase) >= 0
-                );
+                var quickBar = BuildQuickLaunchBar();
+                if (quickBar != null) _listScroll.Add(quickBar);
             }
 
-            if (_selectedCategory != "All")
+            if (filtered.Count == 0)
             {
-                list = list.Where(p => string.Equals(p.Category, _selectedCategory, StringComparison.OrdinalIgnoreCase));
+                var anyInstalled = _allPackages.Any(p => p.IsInstalled);
+                _listScroll.Add(BuildEmptyState(
+                    anyInstalled
+                        ? "No installed packages match the current search or filters."
+                        : "No Wagenheimer packages are installed in this project yet.",
+                    offerCatalog: true));
+                return;
             }
 
-            var ordered = list.OrderBy(p => p.IsInstalled).ThenBy(p => p.Category).ThenBy(p => p.DisplayName);
-
-            foreach (var item in ordered)
+            foreach (var item in filtered.OrderByDescending(p => p.HasUpdate).ThenBy(p => p.DisplayName))
             {
-                scroll.Add(BuildPackageCard(item, isInstalledTab: false));
+                _listScroll.Add(BuildPackageCard(item, isInstalledTab: true));
+            }
+        }
+
+        /// <summary>
+        /// Catalog in three sections: suggested (pairs with what is installed), available, and a compact,
+        /// collapsible list of what is already installed — so it is obvious what can still be added.
+        /// </summary>
+        private void PopulateCatalogList(List<PackageItem> filtered)
+        {
+            if (filtered.Count == 0)
+            {
+                _listScroll.Add(BuildEmptyState("No packages match the current search or filters.", offerCatalog: false));
+                return;
             }
 
-            container.Add(scroll);
-            return container;
+            var suggestions = PackageCatalog.GetSuggestions(_allPackages);
+            var notInstalled = filtered.Where(p => !p.IsInstalled).ToList();
+            var suggested = notInstalled
+                .Where(p => suggestions.ContainsKey(p.PackageId))
+                .OrderByDescending(p => suggestions[p.PackageId].Count)
+                .ThenBy(p => p.DisplayName)
+                .ToList();
+            var available = notInstalled
+                .Except(suggested)
+                .OrderBy(p => p.Category)
+                .ThenBy(p => p.DisplayName)
+                .ToList();
+            var installed = filtered.Where(p => p.IsInstalled).OrderBy(p => p.DisplayName).ToList();
+
+            if (suggested.Count > 0)
+            {
+                _listScroll.Add(BuildSectionHeader("💡 Suggested for this project",
+                    "Pairs with packages you already use", suggested.Count, PackageHubUIStyle.ColAmber));
+                foreach (var item in suggested)
+                {
+                    var reason = "Pairs with " + string.Join(", ", suggestions[item.PackageId]);
+                    _listScroll.Add(BuildPackageCard(item, isInstalledTab: false, suggestionReason: reason));
+                }
+            }
+
+            if (available.Count > 0)
+            {
+                _listScroll.Add(BuildSectionHeader(suggested.Count > 0 ? "📦 More packages" : "📦 Available to install",
+                    "Not installed in this project", available.Count, PackageHubUIStyle.ColAccent));
+                foreach (var item in available)
+                {
+                    _listScroll.Add(BuildPackageCard(item, isInstalledTab: false));
+                }
+            }
+
+            if (notInstalled.Count == 0 && !IsFilterActive)
+            {
+                _listScroll.Add(BuildEmptyState("🎉 Every Wagenheimer package is already installed in this project.", offerCatalog: false));
+            }
+
+            if (installed.Count > 0)
+            {
+                // While searching, matches among installed packages are always shown.
+                var expanded = _installedSectionExpanded || IsFilterActive;
+                Button toggle = null;
+                if (!IsFilterActive)
+                {
+                    toggle = PackageHubUIStyle.CreateButton(expanded ? "Hide" : "Show", "hub-btn-secondary", () =>
+                    {
+                        _installedSectionExpanded = !_installedSectionExpanded;
+                        PopulatePackageList();
+                    });
+                    toggle.style.paddingTop = 3;
+                    toggle.style.paddingBottom = 3;
+                    toggle.style.fontSize = 10;
+                }
+
+                _listScroll.Add(BuildSectionHeader("✓ Already installed",
+                    expanded ? null : "Collapsed — manage them in the Installed tab",
+                    installed.Count, PackageHubUIStyle.ColGreen, toggle));
+
+                if (expanded)
+                {
+                    foreach (var item in installed)
+                    {
+                        _listScroll.Add(BuildInstalledCompactRow(item));
+                    }
+                }
+            }
+        }
+
+        private void ScrollToFocusedPackage()
+        {
+            if (string.IsNullOrEmpty(_targetPackageFocus) || _listScroll == null) return;
+
+            var target = _listScroll.Query<VisualElement>(className: "hub-card")
+                .Where(e => e.userData is string id &&
+                            string.Equals(id, _targetPackageFocus, StringComparison.OrdinalIgnoreCase))
+                .First();
+            if (target == null) return;
+
+            // Layout is not resolved yet on the frame the list is built.
+            _listScroll.schedule.Execute(() => _listScroll.ScrollTo(target)).StartingIn(50);
+        }
+
+        private VisualElement BuildSectionHeader(string title, string subtitle, int count, Color accent, Button trailing = null)
+        {
+            var header = new VisualElement();
+            header.AddToClassList("hub-section-header");
+            header.style.flexDirection = FlexDirection.Row;
+            header.style.alignItems = Align.Center;
+            header.style.flexShrink = 0;
+            header.style.marginTop = 6;
+            header.style.marginBottom = 8;
+            header.style.paddingLeft = 2;
+            header.style.paddingBottom = 6;
+            header.style.borderBottomWidth = 1;
+            header.style.borderBottomColor = new StyleColor(new Color(accent.r, accent.g, accent.b, 0.35f));
+
+            var titleEl = PackageHubUIStyle.CreateIconLabel(title);
+            titleEl.style.fontSize = 12;
+            titleEl.style.unityFontStyleAndWeight = FontStyle.Bold;
+            titleEl.style.color = new StyleColor(accent);
+            titleEl.style.flexShrink = 0;
+            header.Add(titleEl);
+
+            var countBadge = PackageHubUIStyle.CreateBadge(count.ToString(), "hub-badge-neutral");
+            countBadge.style.marginLeft = 8;
+            header.Add(countBadge);
+
+            if (!string.IsNullOrEmpty(subtitle))
+            {
+                var sub = new Label(subtitle);
+                sub.style.fontSize = 10.5f;
+                sub.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
+                sub.style.marginLeft = 10;
+                sub.style.flexShrink = 1;
+                header.Add(sub);
+            }
+
+            var spacer = new VisualElement();
+            spacer.style.flexGrow = 1;
+            header.Add(spacer);
+
+            if (trailing != null) header.Add(trailing);
+            return header;
+        }
+
+        /// <summary>One line per installed package in the catalog: name, version state and quick actions.</summary>
+        private VisualElement BuildInstalledCompactRow(PackageItem item)
+        {
+            var row = new VisualElement();
+            row.AddToClassList("hub-compact-row");
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.flexWrap = Wrap.Wrap;
+            row.style.alignItems = Align.Center;
+            row.style.flexShrink = 0;
+            row.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColCardBg);
+            row.style.borderTopWidth = 1;
+            row.style.borderBottomWidth = 1;
+            row.style.borderLeftWidth = 3;
+            row.style.borderRightWidth = 1;
+            row.style.borderTopColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+            row.style.borderBottomColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+            row.style.borderLeftColor = new StyleColor(item.HasUpdate ? PackageHubUIStyle.ColAmber : PackageHubUIStyle.ColGreen);
+            row.style.borderRightColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+            row.style.SetRadius(6);
+            row.style.paddingTop = 6;
+            row.style.paddingBottom = 6;
+            row.style.paddingLeft = 10;
+            row.style.paddingRight = 8;
+            row.style.marginBottom = 6;
+
+            var name = new Label(item.DisplayName);
+            name.style.fontSize = 12;
+            name.style.unityFontStyleAndWeight = FontStyle.Bold;
+            name.style.color = new StyleColor(PackageHubUIStyle.ColTextWhite);
+            name.style.marginRight = 8;
+            row.Add(name);
+
+            var cat = new Label(item.Category);
+            cat.style.fontSize = 10;
+            cat.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
+            cat.style.marginRight = 8;
+            row.Add(cat);
+
+            var version = item.HasUpdate
+                ? PackageHubUIStyle.CreateBadge($"v{item.InstalledVersion} ➔ v{item.LatestRemoteVersion}", "hub-badge-update")
+                : PackageHubUIStyle.CreateBadge($"v{item.InstalledVersion}", "hub-badge-pass");
+            row.Add(version);
+
+            var spacer = new VisualElement();
+            spacer.style.flexGrow = 1;
+            row.Add(spacer);
+
+            var dashInfo = PackageDashboardLauncher.GetDashboardInfo(item.PackageId);
+            if (dashInfo?.PrimaryDashboard != null)
+            {
+                var openBtn = PackageHubUIStyle.CreateButton("⚡ Open", "hub-btn-dashboard",
+                    () => PackageDashboardLauncher.Launch(dashInfo.PrimaryDashboard, item.RepoUrl));
+                openBtn.tooltip = $"Launch {dashInfo.PrimaryTitle}";
+                StyleCompactButton(openBtn);
+                row.Add(openBtn);
+            }
+
+            var manageBtn = PackageHubUIStyle.CreateButton("Manage", "hub-btn-secondary", () => FocusInstalledPackage(item.PackageId));
+            manageBtn.tooltip = "Show this package in the Installed tab";
+            StyleCompactButton(manageBtn);
+            manageBtn.style.marginRight = 0;
+            row.Add(manageBtn);
+
+            return row;
+        }
+
+        private static void StyleCompactButton(Button btn)
+        {
+            btn.style.paddingTop = 3;
+            btn.style.paddingBottom = 3;
+            btn.style.paddingLeft = 9;
+            btn.style.paddingRight = 9;
+            btn.style.fontSize = 10;
+            btn.style.marginLeft = 0;
+            btn.style.marginRight = 6;
+        }
+
+        private void FocusInstalledPackage(string packageId)
+        {
+            ClearFilters();
+            _targetPackageFocus = packageId;
+            SwitchTab(Tab.Installed);
+        }
+
+        private VisualElement BuildEmptyState(string message, bool offerCatalog)
+        {
+            var card = new VisualElement();
+            card.AddToClassList("hub-card");
+            card.style.flexShrink = 0;
+            card.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColCardBg);
+            card.style.SetRadius(8);
+            card.style.paddingTop = 20;
+            card.style.paddingBottom = 20;
+            card.style.marginBottom = 10;
+            card.style.alignItems = Align.Center;
+
+            var lbl = PackageHubUIStyle.CreateIconLabel(message);
+            lbl.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
+            card.Add(lbl);
+
+            var buttons = new VisualElement();
+            buttons.style.flexDirection = FlexDirection.Row;
+            buttons.style.marginTop = 10;
+
+            if (IsFilterActive)
+            {
+                buttons.Add(PackageHubUIStyle.CreateButton("Clear filters", "hub-btn-secondary", () =>
+                {
+                    ClearFilters();
+                    RenderActiveTab();
+                }));
+            }
+
+            if (offerCatalog)
+            {
+                var exploreBtn = PackageHubUIStyle.CreateButton("📦 Explore Catalog", "hub-btn-primary", () => SwitchTab(Tab.ExploreCatalog));
+                exploreBtn.style.marginLeft = 6;
+                buttons.Add(exploreBtn);
+            }
+
+            if (buttons.childCount > 0) card.Add(buttons);
+            return card;
+        }
+
+        private VisualElement BuildQuickLaunchBar()
+        {
+            var dashboards = PackageDashboardLauncher.GetInstalledDashboards(_allPackages);
+            if (dashboards.Count == 0) return null;
+
+            var quickBar = new VisualElement();
+            quickBar.AddToClassList("hub-quickbar");
+            quickBar.style.flexShrink = 0;
+            quickBar.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColCardBg);
+            quickBar.style.borderTopWidth = 1;
+            quickBar.style.borderBottomWidth = 1;
+            quickBar.style.borderLeftWidth = 1;
+            quickBar.style.borderRightWidth = 1;
+            quickBar.style.borderTopColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+            quickBar.style.borderBottomColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+            quickBar.style.borderLeftColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+            quickBar.style.borderRightColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+            quickBar.style.SetRadius(8);
+            quickBar.style.paddingTop = 10;
+            quickBar.style.paddingBottom = 10;
+            quickBar.style.paddingLeft = 14;
+            quickBar.style.paddingRight = 14;
+            quickBar.style.marginBottom = 12;
+
+            var qHeader = new VisualElement();
+            qHeader.AddToClassList("hub-quickbar-header");
+            qHeader.style.flexDirection = FlexDirection.Row;
+            qHeader.style.alignItems = Align.Center;
+            qHeader.style.justifyContent = Justify.SpaceBetween;
+            qHeader.style.marginBottom = 8;
+
+            var qTitle = PackageHubUIStyle.CreateIconLabel("⚡ QUICK LAUNCH DASHBOARDS", "hub-quickbar-title");
+            qTitle.style.fontSize = 11;
+            qTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
+            qTitle.style.color = new StyleColor(PackageHubUIStyle.ColAccent);
+            qHeader.Add(qTitle);
+
+            qHeader.Add(PackageHubUIStyle.CreateBadge($"{dashboards.Count} Ready", "hub-badge-info"));
+            quickBar.Add(qHeader);
+
+            var chipRow = new VisualElement();
+            chipRow.AddToClassList("hub-quickbar-chips");
+            chipRow.style.flexDirection = FlexDirection.Row;
+            chipRow.style.flexWrap = Wrap.Wrap;
+            chipRow.style.alignItems = Align.Center;
+
+            foreach (var dash in dashboards)
+            {
+                var chip = new Button(() => PackageDashboardLauncher.Launch(dash.PrimaryDashboard));
+                chip.AddToClassList("hub-chip-btn");
+                PackageHubUIStyle.ApplyIconText(chip, $"{dash.Icon} {dash.DisplayName}");
+                chip.style.backgroundColor = new StyleColor(new Color(0.14f, 0.16f, 0.22f));
+                chip.style.borderTopWidth = 1;
+                chip.style.borderBottomWidth = 1;
+                chip.style.borderLeftWidth = 1;
+                chip.style.borderRightWidth = 1;
+                chip.style.borderTopColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
+                chip.style.borderBottomColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
+                chip.style.borderLeftColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
+                chip.style.borderRightColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
+                chip.style.SetRadius(6);
+                chip.style.paddingTop = 6;
+                chip.style.paddingBottom = 6;
+                chip.style.paddingLeft = 12;
+                chip.style.paddingRight = 12;
+                chip.style.marginRight = 8;
+                chip.style.marginBottom = 6;
+                chip.style.fontSize = 11;
+                chip.style.unityFontStyleAndWeight = FontStyle.Bold;
+                chip.style.color = new StyleColor(PackageHubUIStyle.ColTextWhite);
+                chip.tooltip = $"Open {dash.PrimaryTitle} ({dash.PrimaryDashboard.MenuItemPath})";
+                chipRow.Add(chip);
+            }
+
+            quickBar.Add(chipRow);
+            return quickBar;
         }
 
         #endregion
 
         #region Search & Category Filter Component
 
-        private VisualElement BuildSearchFilterBar(bool isInstalledTab)
+        /// <summary>
+        /// Two rows: a full-width search box (placeholder, Esc / Clear, result count), then wrapping
+        /// category chips with per-category counts. The old single row let the chips squeeze the
+        /// search field down to nothing and run off the window edge.
+        /// </summary>
+        private VisualElement BuildSearchFilterBar(bool isInstalledTab, List<PackageItem> basePackages)
         {
             var bar = new VisualElement();
             bar.AddToClassList("hub-search-toolbar");
-            bar.style.flexDirection = FlexDirection.Row;
-            bar.style.alignItems = Align.Center;
+            bar.style.flexDirection = FlexDirection.Column;
+            bar.style.alignItems = Align.Stretch;
+            bar.style.flexShrink = 0;
             bar.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColCardBg);
             bar.style.borderTopWidth = 1;
             bar.style.borderBottomWidth = 1;
@@ -817,96 +1165,216 @@ namespace Wagenheimer.PackageHub.Editor
             bar.style.borderLeftColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
             bar.style.borderRightColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
             bar.style.SetRadius(6);
-            bar.style.paddingTop = 6;
-            bar.style.paddingBottom = 6;
+            bar.style.paddingTop = 8;
+            bar.style.paddingBottom = 4;
             bar.style.paddingLeft = 10;
             bar.style.paddingRight = 10;
             bar.style.marginBottom = 12;
 
-            var searchLabel = new Label("Search:");
-            searchLabel.style.fontSize = 11;
-            searchLabel.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
-            searchLabel.style.marginRight = 6;
-            bar.Add(searchLabel);
+            bar.Add(BuildSearchRow());
+            bar.Add(BuildFilterChipRow(isInstalledTab, basePackages));
+            return bar;
+        }
 
-            var searchField = new TextField { value = _searchFilter };
-            searchField.AddToClassList("hub-search-field");
-            searchField.style.flexGrow = 1;
-            searchField.style.marginRight = 10;
-            searchField.RegisterValueChangedCallback(evt =>
+        private VisualElement BuildSearchRow()
+        {
+            var row = new VisualElement();
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.Center;
+            row.style.marginBottom = 6;
+
+            var box = new VisualElement();
+            box.AddToClassList("hub-search-box");
+            box.style.flexGrow = 1;
+            box.style.flexShrink = 1;
+            box.style.minWidth = 160;
+
+            _searchField = new TextField { value = _searchFilter };
+            _searchField.AddToClassList("hub-search-field");
+            _searchField.style.marginLeft = 0;
+            _searchField.style.marginRight = 0;
+            _searchField.style.height = 24;
+            _searchField.RegisterValueChangedCallback(evt =>
             {
-                _searchFilter = evt.newValue;
-                RenderActiveTab();
+                _searchFilter = evt.newValue ?? "";
+                _targetPackageFocus = null;
+                PopulatePackageList();
             });
-            bar.Add(searchField);
+            _searchField.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode != KeyCode.Escape || string.IsNullOrEmpty(_searchField.value)) return;
+                _searchField.value = "";
+                evt.StopPropagation();
+            }, TrickleDown.TrickleDown);
+            box.Add(_searchField);
 
+            // Manual placeholder: TextField.textEdition.placeholder only exists from Unity 2023.1.
+            _searchPlaceholder = new Label("Search by name, package id, category or description…   (Ctrl+F)");
+            _searchPlaceholder.AddToClassList("hub-search-placeholder");
+            _searchPlaceholder.pickingMode = PickingMode.Ignore;
+            _searchPlaceholder.style.position = Position.Absolute;
+            _searchPlaceholder.style.left = 8;
+            _searchPlaceholder.style.right = 8;
+            _searchPlaceholder.style.top = 0;
+            _searchPlaceholder.style.bottom = 0;
+            _searchPlaceholder.style.unityTextAlign = TextAnchor.MiddleLeft;
+            _searchPlaceholder.style.fontSize = 11;
+            _searchPlaceholder.style.color = new StyleColor(new Color(0.58f, 0.64f, 0.72f, 0.65f));
+            _searchPlaceholder.style.overflow = Overflow.Hidden;
+            box.Add(_searchPlaceholder);
+            row.Add(box);
+
+            _searchClearButton = PackageHubUIStyle.CreateButton("Clear", "hub-btn-secondary", () =>
+            {
+                ClearFilters();
+                RenderActiveTab();
+                _searchField?.schedule.Execute(() => _searchField?.Focus());
+            });
+            _searchClearButton.tooltip = "Clear search and filters (Esc clears the text)";
+            _searchClearButton.style.marginLeft = 6;
+            _searchClearButton.style.paddingTop = 3;
+            _searchClearButton.style.paddingBottom = 3;
+            _searchClearButton.style.fontSize = 10;
+            row.Add(_searchClearButton);
+
+            _resultCountLabel = new Label();
+            _resultCountLabel.AddToClassList("hub-search-count");
+            _resultCountLabel.style.fontSize = 10.5f;
+            _resultCountLabel.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
+            _resultCountLabel.style.marginLeft = 10;
+            _resultCountLabel.style.minWidth = 70;
+            _resultCountLabel.style.unityTextAlign = TextAnchor.MiddleRight;
+            _resultCountLabel.style.flexShrink = 0;
+            row.Add(_resultCountLabel);
+
+            return row;
+        }
+
+        private VisualElement BuildFilterChipRow(bool isInstalledTab, List<PackageItem> basePackages)
+        {
             var chipRow = new VisualElement();
             chipRow.AddToClassList("hub-filter-chips");
             chipRow.style.flexDirection = FlexDirection.Row;
+            chipRow.style.flexWrap = Wrap.Wrap;
             chipRow.style.alignItems = Align.Center;
 
-            var categories = new List<string> { "All" };
-            foreach (var known in PackageCatalog.KnownPackages)
-            {
-                if (!string.IsNullOrEmpty(known.Category) && !categories.Contains(known.Category))
-                    categories.Add(known.Category);
-            }
+            chipRow.Add(CreateFilterChip($"All  {basePackages.Count}", _selectedCategory == AllCategories,
+                PackageHubUIStyle.ColAccent, () => _selectedCategory = AllCategories));
+
+            // Catalog order, only categories that have packages on this tab.
+            var categories = PackageCatalog.KnownPackages.Select(k => k.Category)
+                .Concat(basePackages.Select(p => p.Category))
+                .Where(c => !string.IsNullOrEmpty(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+
             foreach (var cat in categories)
             {
-                var isSelected = string.Equals(_selectedCategory, cat, StringComparison.OrdinalIgnoreCase);
-                var chip = new Button(() =>
-                {
-                    _selectedCategory = cat;
-                    RenderActiveTab();
-                })
-                {
-                    text = cat
-                };
-                chip.AddToClassList("hub-filter-chip");
-                chip.style.paddingTop = 4;
-                chip.style.paddingBottom = 4;
-                chip.style.paddingLeft = 8;
-                chip.style.paddingRight = 8;
-                chip.style.SetRadius(4);
-                chip.style.borderTopWidth = 1;
-                chip.style.borderBottomWidth = 1;
-                chip.style.borderLeftWidth = 1;
-                chip.style.borderRightWidth = 1;
-                chip.style.fontSize = 10.5f;
-                chip.style.marginLeft = 4;
+                var count = basePackages.Count(p => string.Equals(p.Category, cat, StringComparison.OrdinalIgnoreCase));
+                if (count == 0) continue;
 
-                if (isSelected)
-                {
-                    chip.AddToClassList("hub-filter-chip--active");
-                    chip.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColAccent);
-                    chip.style.borderTopColor = new StyleColor(PackageHubUIStyle.ColAccent);
-                    chip.style.borderBottomColor = new StyleColor(PackageHubUIStyle.ColAccent);
-                    chip.style.borderLeftColor = new StyleColor(PackageHubUIStyle.ColAccent);
-                    chip.style.borderRightColor = new StyleColor(PackageHubUIStyle.ColAccent);
-                    chip.style.color = new StyleColor(new Color(0.06f, 0.09f, 0.16f));
-                    chip.style.unityFontStyleAndWeight = FontStyle.Bold;
-                }
-                else
-                {
-                    chip.style.backgroundColor = new StyleColor(new Color(0.14f, 0.16f, 0.22f));
-                    chip.style.borderTopColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.borderBottomColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.borderLeftColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.borderRightColor = new StyleColor(new Color(0.22f, 0.26f, 0.34f));
-                    chip.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
-                }
-                chipRow.Add(chip);
+                var category = cat;
+                var isSelected = string.Equals(_selectedCategory, category, StringComparison.OrdinalIgnoreCase);
+                chipRow.Add(CreateFilterChip($"{category}  {count}", isSelected, PackageHubUIStyle.ColAccent,
+                    () => _selectedCategory = isSelected ? AllCategories : category));
             }
 
-            bar.Add(chipRow);
-            return bar;
+            var updates = basePackages.Count(p => p.IsInstalled && p.HasUpdate);
+            if (isInstalledTab && updates > 0)
+            {
+                var divider = new VisualElement();
+                divider.style.width = 1;
+                divider.style.height = 16;
+                divider.style.marginLeft = 4;
+                divider.style.marginRight = 8;
+                divider.style.marginBottom = 4;
+                divider.style.backgroundColor = new StyleColor(PackageHubUIStyle.ColCardBorder);
+                chipRow.Add(divider);
+
+                chipRow.Add(CreateFilterChip($"Updates  {updates}", _onlyUpdates, PackageHubUIStyle.ColAmber,
+                    () => _onlyUpdates = !_onlyUpdates));
+            }
+
+            return chipRow;
+        }
+
+        private Button CreateFilterChip(string text, bool isActive, Color activeColor, Action applyFilter)
+        {
+            var chip = new Button(() =>
+            {
+                applyFilter();
+                _targetPackageFocus = null;
+                RenderActiveTab();
+            })
+            {
+                text = text
+            };
+            chip.AddToClassList("hub-filter-chip");
+            chip.style.paddingTop = 3;
+            chip.style.paddingBottom = 3;
+            chip.style.paddingLeft = 9;
+            chip.style.paddingRight = 9;
+            chip.style.SetRadius(10);
+            chip.style.borderTopWidth = 1;
+            chip.style.borderBottomWidth = 1;
+            chip.style.borderLeftWidth = 1;
+            chip.style.borderRightWidth = 1;
+            chip.style.fontSize = 10.5f;
+            chip.style.marginLeft = 0;
+            chip.style.marginRight = 6;
+            chip.style.marginBottom = 4;
+            chip.style.flexShrink = 0;
+
+            var borderColor = isActive ? activeColor : new Color(0.22f, 0.26f, 0.34f);
+            chip.style.borderTopColor = new StyleColor(borderColor);
+            chip.style.borderBottomColor = new StyleColor(borderColor);
+            chip.style.borderLeftColor = new StyleColor(borderColor);
+            chip.style.borderRightColor = new StyleColor(borderColor);
+
+            if (isActive)
+            {
+                chip.AddToClassList("hub-filter-chip--active");
+                chip.style.backgroundColor = new StyleColor(activeColor);
+                chip.style.color = new StyleColor(new Color(0.06f, 0.09f, 0.16f));
+                chip.style.unityFontStyleAndWeight = FontStyle.Bold;
+            }
+            else
+            {
+                chip.style.backgroundColor = new StyleColor(new Color(0.14f, 0.16f, 0.22f));
+                chip.style.color = new StyleColor(PackageHubUIStyle.ColTextMuted);
+            }
+            return chip;
+        }
+
+        /// <summary>Refreshes the bits of the search bar that depend on the current results, without rebuilding it.</summary>
+        private void UpdateSearchChrome(int shown, int total)
+        {
+            if (_searchPlaceholder != null)
+                _searchPlaceholder.style.display = string.IsNullOrEmpty(_searchFilter) ? DisplayStyle.Flex : DisplayStyle.None;
+
+            if (_searchClearButton != null)
+                _searchClearButton.style.display = IsFilterActive ? DisplayStyle.Flex : DisplayStyle.None;
+
+            if (_resultCountLabel != null)
+            {
+                _resultCountLabel.text = IsFilterActive ? $"{shown} of {total}" : $"{total} packages";
+                _resultCountLabel.style.color = new StyleColor(IsFilterActive && shown == 0
+                    ? PackageHubUIStyle.ColAmber
+                    : PackageHubUIStyle.ColTextMuted);
+            }
+        }
+
+        private void FocusSearchField()
+        {
+            if (_searchField == null || (_currentTab != Tab.Installed && _currentTab != Tab.ExploreCatalog)) return;
+            _searchField.Focus();
+            _searchField.SelectAll();
         }
 
         #endregion
 
         #region Package Card Builder (with Dashboard shortcuts & Actions)
 
-        private VisualElement BuildPackageCard(PackageItem item, bool isInstalledTab)
+        private VisualElement BuildPackageCard(PackageItem item, bool isInstalledTab, string suggestionReason = null)
         {
             var isFocused = !string.IsNullOrEmpty(_targetPackageFocus) &&
                             string.Equals(item.PackageId, _targetPackageFocus, StringComparison.OrdinalIgnoreCase);
@@ -914,6 +1382,7 @@ namespace Wagenheimer.PackageHub.Editor
             var card = new VisualElement();
             var isUpdating = item.IsUpdating;
             card.AddToClassList("hub-card");
+            card.userData = item.PackageId;
             card.style.flexShrink = 0;
             card.style.backgroundColor = new StyleColor(isFocused ? new Color(0.13f, 0.16f, 0.24f) : PackageHubUIStyle.ColCardBg);
             card.style.borderTopWidth = 1;
@@ -1045,6 +1514,17 @@ namespace Wagenheimer.PackageHub.Editor
             desc.style.marginBottom = 8;
             desc.style.whiteSpace = WhiteSpace.Normal;
             card.Add(desc);
+
+            if (!string.IsNullOrEmpty(suggestionReason))
+            {
+                var why = PackageHubUIStyle.CreateIconLabel($"💡 {suggestionReason}");
+                why.AddToClassList("hub-card-suggestion");
+                why.style.fontSize = 10.5f;
+                why.style.unityFontStyleAndWeight = FontStyle.Bold;
+                why.style.color = new StyleColor(PackageHubUIStyle.ColAmber);
+                why.style.marginBottom = 8;
+                card.Add(why);
+            }
 
             // Meta Row with Dashboard shortcuts, actions, and Package ID
             var metaRow = new VisualElement();

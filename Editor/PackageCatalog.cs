@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Wagenheimer.PackageHub.Editor
 {
@@ -247,6 +248,55 @@ namespace Wagenheimer.PackageHub.Editor
                 ReleaseDateString = "2026-11-22T14:30:02Z"
             }
         };
+
+        /// <summary>
+        /// "If you use X, you probably want Y": drives the "Suggested for this project" section of the catalog.
+        /// Keys and values are package ids; only pairs that make sense on their own belong here.
+        /// </summary>
+        private static readonly Dictionary<string, string[]> Pairings = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["com.wagenheimer.levelplayhelper"] = new[] { "com.wagenheimer.tracking", "com.wagenheimer.iaphelper", "com.wagenheimer.ratecontrol" },
+            ["com.wagenheimer.iaphelper"] = new[] { "com.wagenheimer.levelplayhelper", "com.wagenheimer.cloudsave", "com.wagenheimer.ratecontrol" },
+            ["com.wagenheimer.tracking"] = new[] { "com.wagenheimer.levelplayhelper" },
+            ["com.wagenheimer.ratecontrol"] = new[] { "com.wagenheimer.nativesocial" },
+            ["com.wagenheimer.nativesocial"] = new[] { "com.wagenheimer.ratecontrol" },
+            ["com.wagenheimer.cloudsave"] = new[] { "com.wagenheimer.iaphelper" },
+            ["com.wagenheimer.buildpipeline"] = new[] { "com.wagenheimer.unityutils" },
+            ["com.wagenheimer.unityutils"] = new[] { "com.wagenheimer.buildpipeline" },
+            ["com.wagenheimer.i2localization"] = new[] { "com.wagenheimer.buildpipeline" },
+            ["com.wagenheimer.timelinetypewriter"] = new[] { "com.wagenheimer.unityutils" },
+            ["com.wagenheimer.rewiredhelper"] = new[] { "com.wagenheimer.unityutils" },
+            ["com.wagenheimer.tk2dporter"] = new[] { "com.wagenheimer.unityutils" },
+        };
+
+        /// <summary>
+        /// Packages not installed yet that pair with at least one installed package, mapped to the display
+        /// names of the installed packages that recommend them.
+        /// </summary>
+        public static Dictionary<string, List<string>> GetSuggestions(IEnumerable<PackageItem> packages)
+        {
+            var all = packages.ToList();
+            var result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var owner in all.Where(p => p.IsInstalled))
+            {
+                if (!Pairings.TryGetValue(owner.PackageId, out var ids)) continue;
+
+                foreach (var id in ids)
+                {
+                    var target = all.FirstOrDefault(p => string.Equals(p.PackageId, id, StringComparison.OrdinalIgnoreCase));
+                    if (target == null || target.IsInstalled) continue;
+
+                    if (!result.TryGetValue(id, out var owners))
+                    {
+                        owners = new List<string>();
+                        result[id] = owners;
+                    }
+                    if (!owners.Contains(owner.DisplayName)) owners.Add(owner.DisplayName);
+                }
+            }
+            return result;
+        }
     }
 }
 
