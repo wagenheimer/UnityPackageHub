@@ -104,6 +104,7 @@ exists and can update the entry for you.
 | :--- | :--- |
 | Main window | **Tools ▸ Wagenheimer ▸ Package Hub...** (always the first item) |
 | Update progress | **Tools ▸ Wagenheimer ▸ Package Updates Progress...** |
+| Debug overlays | **Tools ▸ Wagenheimer ▸ Debug Overlays ▸ Hide All Debug Overlays / Strip From Builds** (see below) |
 | Alternate | **Window ▸ Wagenheimer ▸ Package Hub** |
 | Website | **Tools ▸ Wagenheimer ▸ Visit wagenheimer.com ↗** |
 | Repositories | **Tools ▸ Wagenheimer ▸ GitHub Repositories ↗** |
@@ -117,6 +118,8 @@ Every Wagenheimer package lives in one place, in this order (separators between 
 Tools ▸ Wagenheimer
   Package Hub...
   Package Updates Progress...
+  Check Script Conflicts...
+  Debug Overlays ▸
   ──────────────
   Build Pipeline ▸      Cloud Save ▸        IAP Helper ▸      Level Play Helper ▸
   Localization ▸        Native Social ▸     Rate Control ▸    Rewired Helper ▸
@@ -135,6 +138,21 @@ Native Social 25, Rate Control 26, Rewired Helper 27, Timeline Typewriter 28, Tk
 Tracking 30, Unity Utils 31) and its other items above that. A new package takes the next free
 slot (32+, below 39) and keeps every item under `Tools/Wagenheimer/<Package>/`; never add a
 top-level `Wagenheimer/` menu.
+
+### Hiding every debug overlay at once
+
+Each Wagenheimer package draws its own runtime debug overlay (POOLS, console, RATE, SOCIAL, TRACK, ADS,
+BUILD, IAP). **Tools ▸ Wagenheimer ▸ Debug Overlays** turns them all off together, for screenshots,
+trailers or store captures:
+
+| Item | What it does |
+| :--- | :--- |
+| **Hide All Debug Overlays** | Sets the PlayerPrefs key `Wagenheimer.DebugOverlays.Hidden` to 1. Overlays already on screen disappear within half a second; untick to bring them back. |
+| **Strip From Builds (current platform)** | Adds the `WAGENHEIMER_NO_DEBUG_OVERLAYS` scripting define for the selected platform, so no overlay is created in the Editor or in builds. Disabled in Play Mode (it recompiles scripts). |
+
+No package depends on Package Hub for this: each one carries a small `DebugOverlayGate` that reads the
+same key and define, and game code can call `DebugOverlayGate.SetHidden(true)` (also in a development
+build). Every package's own overlay setting still applies; the shared switch only adds an "off".
 
 ---
 
