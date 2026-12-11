@@ -139,6 +139,17 @@ namespace Wagenheimer.PackageHub.Editor
             },
             new PackageItem
             {
+                PackageId = "com.wagenheimer.debugkit",
+                DisplayName = "Debug Kit",
+                Description = "One in-game DEBUG button and window shared by every Wagenheimer debug overlay. Install it to see the overlays of the other packages.",
+                RepoUrl = "https://github.com/wagenheimer/UnityDebugKit",
+                GitUrl = "https://github.com/wagenheimer/UnityDebugKit.git",
+                DefaultBranch = "main",
+                Category = "Debugging",
+                ReleaseDateString = "2026-12-11T00:00:00Z"
+            },
+            new PackageItem
+            {
                 PackageId = "com.wagenheimer.ratecontrol",
                 DisplayName = "Rate Control",
                 Description = "Intelligent app store review and rating prompt manager with player engagement milestones, cooldowns, and store redirect logic.",

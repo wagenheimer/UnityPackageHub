@@ -8,14 +8,14 @@ namespace Wagenheimer.PackageHub.Editor
     /// One place to turn off every Wagenheimer debug overlay (POOLS, console, RATE, SOCIAL, TRACK,
     /// ADS, BUILD, IAP) at once, for screenshots, trailers and store captures.
     /// <para>
-    /// Packages do not reference Package Hub for this: each carries a small <c>DebugOverlayGate</c>
+    /// Packages do not reference Package Hub for this: each draws its overlay through Debug Kit
     /// that reads the same PlayerPrefs key and scripting define written here. Each package's own
     /// overlay setting keeps working; this is an extra "off" on top of all of them.
     /// </para>
     /// </summary>
     public static class DebugOverlaysMenu
     {
-        /// <summary>PlayerPrefs key every package's DebugOverlayGate reads. 1 hides the overlays.</summary>
+        /// <summary>PlayerPrefs key Debug Kit reads. 1 hides the overlays.</summary>
         public const string PrefsKey = "Wagenheimer.DebugOverlays.Hidden";
 
         /// <summary>Scripting define that keeps every Wagenheimer debug overlay from being created.</summary>
@@ -48,7 +48,7 @@ namespace Wagenheimer.PackageHub.Editor
             bool hidden = !IsHidden;
             SetHidden(hidden);
             Debug.Log(hidden
-                ? "[Package Hub] Every Wagenheimer debug overlay is now hidden in Play Mode. For builds use Strip From Builds, or call DebugOverlayGate.SetHidden(true) from game code."
+                ? "[Package Hub] Every Wagenheimer debug overlay is now hidden in Play Mode. For builds use Strip From Builds, or call DebugKit.SetHidden(true) from game code."
                 : "[Package Hub] Wagenheimer debug overlays are visible again (each package's own setting still applies).");
         }
 
