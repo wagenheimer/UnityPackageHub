@@ -1,5 +1,7 @@
 # Wagenheimer Package Hub
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/)
+
 [![Unity](https://img.shields.io/badge/Unity-2021.3%2B-blue.svg?logo=unity)](https://unity.com/)
 [![Version](https://img.shields.io/github/v/tag/wagenheimer/UnityPackageHub?label=version&color=cyan)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
